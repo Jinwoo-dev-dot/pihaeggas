@@ -1,6 +1,9 @@
 <!DOCTYPE html>
 <!--
   가스 누출 대피 안내 시스템 — 1학년 6모둠 정보 프로젝트
+  v1.6  (2026-12-07)  보정 단계가 바뀔 때 그래프가 실제로 변형되도록 애니메이션, 단계별 설명 문구 추가
+  v1.5  (2026-12-07)  Tmap에서 확산 부채꼴·원·경로선이 안 보이던 문제 수정:
+                      도형을 지도 API 대신 SVG 오버레이로 직접 그림(마커만 지도 API 사용)
   v1.4  (2026-12-07)  확산이 슬라이드에 들어가면 자동 재생, 애니메이션 중 확산 영역만 다시 그려 부드럽게
   v1.3  (2026-12-07)  2번 슬라이드에 원본/보정 후 전환 탭과 크게 보기 추가
   v1.2  (2026-12-07)  센서 측정값을 입력칸 아래 미니 그래프와 지도 위 실시간 그래프로 표시
@@ -42,6 +45,7 @@ font-family:inherit;transition:.15s}
 #map,#chart,#board{position:absolute;inset:0}
 #chart,#board{overflow:auto;padding:26px 30px;background:var(--bg);display:none;z-index:5}
 #map{z-index:1}
+#ov{position:absolute;inset:0;z-index:450;pointer-events:none;display:none}#ov.on{display:block}
 /* panel */
 .kicker{font-size:11px;font-weight:800;letter-spacing:.08em;color:var(--accent);text-transform:uppercase}
 h2{font-size:21px;font-weight:800;letter-spacing:-.035em;margin:3px 0 6px}
@@ -237,7 +241,7 @@ color:#344054;font-size:20px;line-height:1;cursor:pointer;box-shadow:var(--shado
 <p class="lead">네 사람의 기능이 하나로 이어졌습니다.</p>
 <div class="foot"><button class="btn go" data-g="9">←</button><button class="btn go" data-g="0">처음으로</button></div></section>
 </aside>
-<main id="stage"><div id="map"></div><div id="chart"></div><div id="board"></div>
+<main id="stage"><div id="map"></div><svg id="ov" xmlns="http://www.w3.org/2000/svg"></svg><div id="chart"></div><div id="board"></div>
 <div id="sgraph"><div class="sgh"><b id="sgt"></b>
 <span class="segs"><button id="sgraw" class="seg on">원본</button><button id="sgfix" class="seg">보정 후</button></span>
 <span id="sgnote">2초 간격 40회 측정</span>
@@ -250,7 +254,7 @@ if(KEY&&ENG!=="osm")document.write('<script src="https://apis.openapi.sk.com/tma
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
-const VER="v1.4";
+const VER="v1.6";
 const $=id=>document.getElementById(id);
 $("ver").textContent=VER;
 $("savekey").onclick=()=>{const k=$("key").value.trim();if(!k)return;try{localStorage.setItem("tmapKey",k)}catch(e){alert("이 화면에서는 저장할 수 없어요. 파일을 내려받아 크롬에서 여세요.");return}location.reload()};
@@ -354,13 +358,43 @@ NAMES.forEach((n,i)=>{const b=document.createElement("button");b.className="dot"
 const G={};
 function initMap(){if(noMap){$("map").innerHTML='<div style="padding:40px;text-align:center;color:#667085">지도를 불러오지 못했어요.<br>인터넷 연결을 확인하고 새로고침하세요.</div>';
   ["plume","sen","route","shel","me","wind"].forEach(k=>G[k]={clear(){},marker(){},poly(){},circle(){},line(){}});return}
- E.init(center);["plume","sen","route","shel","me","wind"].forEach(k=>G[k]=E.group());
+ E.init(center);$("map").appendChild(ov);["plume","sen","route","shel","me","wind"].forEach(k=>G[k]=E.group());
  E.onClick(p=>{if(cur===2){sensors[+$("sel").value].p=p;render()}})}
-function renderPlume(withPlume){if(noMap||!G.plume)return;G.plume.clear();if(!LK)return;
- if(withPlume){const front=SL[cur].v==="plume"?wind.speed*60*tmin:4000;
-  [0,1,2].forEach(lv=>{const pg=plume(lv,front);if(pg)G.plume.poly(pg,{color:COL[lv],fill:.34})});
-  G.plume.circle(LK.p,Math.min(30+front/20,60),{color:"#e0323c",fill:.5})}
- G.plume.marker(LK.p,{color:"#e0323c",tip:"⚠ 누출 지점",perm:true,top:true})}
+function renderPlume(){ovDraw(true)}
+/* 지도 엔진마다 Polygon/Polyline 동작이 달라, 도형은 SVG로 직접 그린다 */
+const ov=$("ov"),mercY=la=>Math.log(Math.tan(Math.PI/4+la*Math.PI/360));
+function mapBounds(){try{const B=E.map.getBounds();if(!B)return null;
+  if(typeof B.getNorth==="function")return{n:B.getNorth(),s:B.getSouth(),e:B.getEast(),w:B.getWest()};
+  const sw=B.getSouthWest?B.getSouthWest():B._sw,ne=B.getNorthEast?B.getNorthEast():B._ne;
+  const la=o=>typeof o.lat==="function"?o.lat():o.lat,ln=o=>typeof o.lng==="function"?o.lng():o.lng;
+  return{n:la(ne),s:la(sw),e:ln(ne),w:ln(sw)}}catch(e){return null}}
+let ovKey="";
+function ovDraw(force){const V=SL[cur].v,show=!noMap&&["wind","plume","route","nav"].includes(V);
+ ov.classList.toggle("on",show);if(!show){if(ov.innerHTML)ov.innerHTML="";return}
+ const b=mapBounds();if(!b||b.e<=b.w||b.n<=b.s)return;
+ const el=$("stage"),w=el.clientWidth,h=el.clientHeight;
+ const key=[b.n,b.s,b.e,b.w,w,h,V,tmin,wind.dir,wind.speed,me[0],me[1],LK&&LK.p[0],LK&&LK.Q,R&&R.total,R&&R.n].join("|");
+ if(!force&&key===ovKey)return;ovKey=key;
+ const my0=mercY(b.n),mys=mercY(b.n)-mercY(b.s);
+ const P=p=>[((p[1]-b.w)/(b.e-b.w)*w),((my0-mercY(p[0]))/mys*h)];
+ const d=pts=>pts.map((p,i)=>(i?"L":"M")+P(p).map(n=>n.toFixed(1)).join(" ")).join("")+"Z";
+ let out="";
+ if(LK){
+  if(V!=="wind"){const front=V==="plume"?wind.speed*60*tmin:4000;
+   for(let lv=0;lv<3;lv++){const pg=plume(lv,front);
+    if(pg)out+=`<path d="${d(pg)}" fill="${COL[lv]}" fill-opacity=".36" stroke="${COL[lv]}" stroke-opacity=".75" stroke-width="1.2"/>`}
+   const rm=Math.min(30+front/20,60),c=P(LK.p),rp=Math.abs(P(offset(LK.p,rm,0))[1]-c[1]);
+   out+=`<circle cx="${c[0].toFixed(1)}" cy="${c[1].toFixed(1)}" r="${Math.max(4,rp).toFixed(1)}" fill="#e0323c" fill-opacity=".5" stroke="#e0323c"/>`}
+  const t=rad(toward()),tip=P(offset(LK.p,170*Math.cos(t),170*Math.sin(t))),o=P(LK.p);
+  const ang=Math.atan2(tip[1]-o[1],tip[0]-o[0]),ah=9;
+  out+=`<line x1="${o[0].toFixed(1)}" y1="${o[1].toFixed(1)}" x2="${tip[0].toFixed(1)}" y2="${tip[1].toFixed(1)}" stroke="#344054" stroke-width="3" stroke-dasharray="8 6"/>`
+   +`<path d="M${tip[0].toFixed(1)} ${tip[1].toFixed(1)}L${(tip[0]-ah*Math.cos(ang-.4)).toFixed(1)} ${(tip[1]-ah*Math.sin(ang-.4)).toFixed(1)}L${(tip[0]-ah*Math.cos(ang+.4)).toFixed(1)} ${(tip[1]-ah*Math.sin(ang+.4)).toFixed(1)}Z" fill="#344054"/>`}
+ if((V==="route"||V==="nav")&&R){const ln=(pts,c,wd)=>`<path d="${pts.map((p,i)=>(i?"L":"M")+P(p).map(n=>n.toFixed(1)).join(" ")).join("")}" fill="none" stroke="${c}" stroke-width="${wd}" stroke-linejoin="round" stroke-linecap="round"/>`;
+  out+=ln(R.p,V==="nav"?"#9bb6ff":"#3b6bff",V==="nav"?6:7);
+  if(V==="nav"){const g=guide();if(g){const endI=g.nt?g.nt.vi:R.p.length-1;out+=ln([me,...R.p.slice(g.pr.i+1,endI+1)],"#1b45d6",9)}}}
+ ov.setAttribute("viewBox",`0 0 ${w} ${h}`);ov.innerHTML=out}
+setInterval(()=>ovDraw(),120);
+addEventListener("resize",()=>ovDraw(true));
 function render(){const V=SL[cur].v;Object.values(G).forEach(g=>g.clear());if(V==="none")return;
  const showPlume=["plume","route","nav"].includes(V);
  if(V==="site"||V==="sensor")sensors.forEach(s=>G.sen.marker(s.p,{color:s.leak&&V==="sensor"?"#e0323c":"#98a2b3",tip:s.n+(s.leak&&V==="sensor"?" · 누출 설정":""),perm:V==="sensor"&&s.leak,drag:q=>{s.p=q;render()}}));
@@ -368,12 +402,12 @@ function render(){const V=SL[cur].v;Object.values(G).forEach(g=>g.clear());if(V=
  if(V!=="site"&&V!=="sensor")shelters.forEach(s=>G.shel.marker(s.p,{color:"#128a5a",tip:s.n,perm:true}));
  else shelters.forEach(s=>G.shel.marker(s.p,{color:"#128a5a",tip:s.n,drag:q=>{s.p=q;render()}}));
  if((V==="wind"||showPlume)&&LK){
-  renderPlume(showPlume);
+  G.plume.marker(LK.p,{color:"#e0323c",tip:"⚠ 누출 지점",perm:true,top:true});
   const t=rad(toward()),tip=offset(LK.p,170*Math.cos(t),170*Math.sin(t));
-  G.wind.line([LK.p,tip],{color:"#344054",weight:3,dash:true});
   G.wind.marker(tip,{color:"#344054",tip:`바람 ${wind.speed.toFixed(1)} m/s`,perm:true})}
- if(V==="route"&&R)G.route.line(R.p,{color:"#3b6bff",weight:7,op:.85});
+ if(V==="route"&&R)G.route.marker(R.goal,{color:"#128a5a",tip:R.n+" 도착",perm:true});
  if(V==="nav")drawNav();
+ ovDraw(true);
  if(V!=="site")G.me.marker(me,{color:"#1f5fff",tip:"내 위치",perm:true,top:true,drag:q=>{me=q;if(cur===9)onMove();else render()}})}
 
 /* ===== 1·2 ===== */
@@ -422,10 +456,11 @@ $("gpsCenter").onclick=()=>navigator.geolocation?navigator.geolocation.getCurren
 
 /* ===== 3·4 그래프 ===== */
 let stg=3,playId=null;
-function drawChart(cv,pl,g,st,cp){const tiny=cp===2,x=cv.getContext("2d"),W=cv.width,H=cv.height;
+function drawChart(cv,pl,g,st,cp,arr){const tiny=cp===2,x=cv.getContext("2d"),W=cv.width,H=cv.height;
  const L=tiny?8:(cp?40:54),Rp=tiny?8:(cp?10:16),Tp=tiny?17:(cp?24:30),B=tiny?7:(cp?16:24);
+ const ty0=tiny?12:(cp?14:18);
  x.fillStyle="#fff";x.fillRect(0,0,W,H);
- const cu=[pl.s0,pl.s1,pl.s2,pl.s3][st],ymax=Math.max(g.lim*1.6,...pl.s3)*1.15,
+ const cu=arr||[pl.s0,pl.s1,pl.s2,pl.s3][st],ymax=Math.max(g.lim*1.6,...pl.s3)*1.15,
   X=i=>L+(W-L-Rp)*i/(NS-1),Y=v=>Tp+(H-Tp-B)*(1-Math.min(v,ymax)/ymax);
  if(!tiny){const n=cp?2:4;x.font=(cp?"10px":"11px")+" Pretendard,sans-serif";x.strokeStyle="#eef1f6";x.fillStyle="#98a2b3";x.textAlign="right";
   for(let k=0;k<=n;k++){const y=Tp+(H-Tp-B)*k/n;x.beginPath();x.moveTo(L,y);x.lineTo(W-Rp,y);x.stroke();
@@ -440,10 +475,12 @@ function drawChart(cv,pl,g,st,cp){const tiny=cp===2,x=cv.getContext("2d"),W=cv.w
    set.forEach(i=>{const v=Number.isFinite(pl.s0[i])?pl.s0[i]:0,cx=X(i),cy=Y(v);
     x.beginPath();x.moveTo(cx-4,cy-4);x.lineTo(cx+4,cy+4);x.moveTo(cx+4,cy-4);x.lineTo(cx-4,cy+4);x.stroke();
     if(v>ymax){x.textAlign="center";x.font="700 10px Pretendard,sans-serif";x.fillText("\u25b2"+v,cx,Tp-4)}});x.lineWidth=1};
-  if(st>=1)mark(pl.bad1,"#e0323c");if(st>=2)mark(pl.bad2,"#f08c00")}
+  if(st>=1)mark(pl.bad1,"#e0323c");if(st>=2)mark(pl.bad2,"#f08c00");
+  if(st>=1){x.textAlign="right";x.font="700 11px Pretendard,sans-serif";x.fillStyle="#98a2b3";
+   x.fillText((st>=1?`범위 밖·끊김 ${pl.bad1.size}`:"")+(st>=2?` · 튀는 값 ${pl.bad2.size}`:""),W-Rp,ty0)}}
  const over=pl.rawPeak>=g.lim;
  x.textAlign="left";x.fillStyle="#101828";x.font="800 "+(tiny?10.5:cp?11:13)+"px Pretendard,sans-serif";
- const ty=tiny?12:(cp?14:18),tx=tiny?8:(cp?6:L);x.fillText(g.n,tx,ty);
+ const ty=ty0,tx=tiny?8:(cp?6:L);x.fillText(g.n,tx,ty);
  const tw=x.measureText(g.n).width+8;
  x.fillStyle=over?"#e0323c":"#667085";x.font=(tiny?9.5:cp?10:12)+"px Pretendard,sans-serif";
  x.fillText(tiny?`최대 ${pl.rawPeak.toFixed(1)} \u2192 보정 ${pl.peak.toFixed(1)}`
@@ -452,18 +489,53 @@ function drawChart(cv,pl,g,st,cp){const tiny=cp===2,x=cv.getContext("2d"),W=cv.w
 function judgeRow(){return"<table><tr><th>센서</th><th>보정 전 판정</th><th>보정 후 판정</th></tr>"+sensors.map(t=>{
  const f=j=>j.level?`<span class="pill r">누출 의심 · 단계 ${j.level}</span><br><span style="font-size:11px;color:#667085">${j.over.map(i=>GAS[i].n).join(", ")}</span>`:'<span class="pill g">정상</span>';
  return`<tr><td><b>${t.n}</b></td><td>${f(t.rawJ)}</td><td>${f(t.j)}</td></tr>`}).join("")+"</table>"}
-function drawCharts(raw){const si=+$(raw?"sel3":"sel4").value,s=sensors[si];
- const ttl=raw?`${s.n} — 원본 측정값 그대로 판정하면?`:`${s.n} — ${["① 원본","② 범위 밖 제거","③ 튀는 값 제거","④ 이동평균"][stg]}`;
- $("chart").innerHTML=`<div class="ttl">${ttl}</div>${raw?`<div class="card" style="padding:0;overflow:hidden">${judgeRow()}</div>`:""}<div id="cvs"></div>`;
- const H=raw?165:205;
- GAS.forEach((g,i)=>{const cv=document.createElement("canvas");cv.width=860;cv.height=H;$("cvs").appendChild(cv);drawChart(cv,s.pl[i],g,raw?0:stg)});
- document.querySelectorAll(".stp").forEach(d=>d.classList.toggle("on",+d.dataset.s===stg))}
-$("sel3").onchange=()=>drawCharts(true);$("sel4").onchange=()=>drawCharts(false);
-document.querySelectorAll(".stp").forEach(d=>d.onclick=()=>{stg=+d.dataset.s;drawCharts(false)});
-$("stepnext").onclick=()=>{stg=(stg+1)%4;drawCharts(false)};
+const stArr=(pl,st)=>[pl.s0,pl.s1,pl.s2,pl.s3][st];
+const STEPN=["① 원본 측정값","② 범위 밖·끊김 제거","③ 튀는 값 제거","④ 이동평균"];
+function stepText(s,st){
+ const gap=s.pl.reduce((a,p)=>a+p.s0.filter(v=>!Number.isFinite(v)).length,0);
+ const out=s.pl.reduce((a,p)=>a+p.bad1.size,0)-gap, spk=s.pl.reduce((a,p)=>a+p.bad2.size,0);
+ const jt=j=>j.level?`<b style="color:var(--danger)">누출 의심 (단계 ${j.level})</b>`:'<b style="color:var(--ok)">정상</b>';
+ const mx=i=>s.pl[i].rawPeak.toFixed(1),fx=i=>s.pl[i].peak.toFixed(1);
+ return[`센서가 2초마다 보낸 값을 그대로 그렸어요. 암모니아 최대 <b>${mx(0)}</b>, 염소 <b>${mx(1)}</b>, 황화수소 <b>${mx(2)} ppm</b>.
+   빨간 점선(위험 기준)을 한 번이라도 넘으면 누출로 판정돼서 지금은 ${jt(s.rawJ)} 상태예요.`,
+  `측정 범위를 벗어나거나 음수인 값 <b>${out}개</b>와 신호가 끊긴 <b>${gap}개</b>를 찾아냈어요(<b style="color:var(--danger)">빨간 ×</b>).
+   지워진 자리는 앞뒤 값을 직선으로 이어 메웠어요. 999 같은 값이 사라지면서 선이 내려앉아요.`,
+  `남은 값 중 <b>주변 7개의 중앙값</b>과 크게 벗어난 <b>${spk}개</b>를 골라(<b style="color:var(--warn)">주황 ×</b>) 그 중앙값으로 바꿨어요.
+   범위 안이지만 혼자 튀어 오른 값이 여기서 걸러져요.`,
+  `마지막으로 앞뒤 1개씩 <b>평균</b>을 내어 잔잔한 잡음을 눌렀어요. 보정 후 최대는 암모니아 <b>${fx(0)}</b>,
+   염소 <b>${fx(1)}</b>, 황화수소 <b>${fx(2)} ppm</b>이고 판정은 ${jt(s.j)}예요.`][st]}
+let cvs=[],animId=null;
+function buildCharts(raw){const s=sensors[+$(raw?"sel3":"sel4").value];
+ const ttl=raw?`${s.n} — 원본 측정값 그대로 판정하면?`:`${s.n} — ${STEPN[stg]}`;
+ $("chart").innerHTML=`<div class="ttl" id="ctl">${ttl}</div>`+
+  (raw?`<div class="card" style="padding:0;overflow:hidden">${judgeRow()}</div>`
+     :`<div class="card" id="capt" style="padding:12px 16px;font-size:13.5px;line-height:1.6"></div>`)+`<div id="cvs"></div>`;
+ cvs=[];const H=raw?165:186;
+ GAS.forEach(()=>{const cv=document.createElement("canvas");cv.width=870;cv.height=H;$("cvs").appendChild(cv);cvs.push(cv)});
+ if(!raw)$("capt").innerHTML=stepText(s,stg);
+ paint(raw?0:stg)}
+function paint(st,from,k){const s=sensors[+$(cur===3?"sel3":"sel4").value];
+ GAS.forEach((g,i)=>{if(!cvs[i])return;const pl=s.pl[i];let arr=null;
+  if(from!=null){const a=stArr(pl,from),b=stArr(pl,st);
+   arr=b.map((v,j)=>{const o=Number.isFinite(a[j])?a[j]:v;return o+(v-o)*k})}
+  drawChart(cvs[i],pl,g,st,0,arr)})}
+function gotoStage(to){if(to===stg){buildCharts(false);return}
+ const from=stg;stg=to;
+ document.querySelectorAll(".stp").forEach(d=>d.classList.toggle("on",+d.dataset.s===stg));
+ $("ctl").textContent=`${sensors[+$("sel4").value].n} — ${STEPN[stg]}`;
+ $("capt").innerHTML=stepText(sensors[+$("sel4").value],stg);
+ cancelAnimationFrame(animId);const t0=performance.now(),dur=900;
+ const tick=()=>{const r=Math.min(1,(performance.now()-t0)/dur),k=r<.5?2*r*r:1-Math.pow(-2*r+2,2)/2;
+  paint(stg,from,k);if(r<1)animId=requestAnimationFrame(tick)};tick()}
+function drawCharts(raw){buildCharts(raw)}
+$("sel3").onchange=()=>drawCharts(true);
+$("sel4").onchange=()=>drawCharts(false);
+document.querySelectorAll(".stp").forEach(d=>d.onclick=()=>gotoStage(+d.dataset.s));
+$("stepnext").onclick=()=>gotoStage((stg+1)%4);
 $("play2").onclick=()=>{if(playId){clearInterval(playId);playId=null;$("play2").textContent="▶ 재생";return}
- stg=0;drawCharts(false);$("play2").textContent="■ 멈춤";
- playId=setInterval(()=>{if(stg>=3){clearInterval(playId);playId=null;$("play2").textContent="▶ 재생";return}stg++;drawCharts(false)},1600)};
+ stg=0;buildCharts(false);$("play2").textContent="■ 멈춤";
+ playId=setInterval(()=>{if(stg>=3){clearInterval(playId);playId=null;$("play2").textContent="↻ 다시 재생";return}
+  gotoStage(stg+1)},2200)};
 
 /* ===== 5 판정 ===== */
 function drawJudge(){leakState();
@@ -565,9 +637,7 @@ function guide(){if(!R)return null;const pr=project(me),rem=R.total-pr.along,
  nt=R.turns.find(t=>R.cum[t.vi]>pr.along+3),after=nt&&R.turns.find(t=>R.cum[t.vi]>R.cum[nt.vi]+3);return{pr,rem,nt,after}}
 const tName=d=>Math.abs(d)>120?(d>0?"급우회전":"급좌회전"):(d>0?"우회전":"좌회전");
 const tArrow=d=>Math.abs(d)>120?(d>0?"↪":"↩"):(d>0?"➡":"⬅");
-function drawNav(){if(!R)return;const g=guide();G.route.line(R.p,{color:"#9bb6ff",weight:6,op:.75});if(!g)return;
- const endI=g.nt?g.nt.vi:R.p.length-1;
- G.route.line([me,...R.p.slice(g.pr.i+1,endI+1)],{color:"#1b45d6",weight:9});
+function drawNav(){if(!R)return;const g=guide();if(!g)return;
  R.turns.forEach(t=>{if(t!==g.nt)G.route.marker(R.p[t.vi],{color:"#f8b24a",tip:tName(t.diff)})});
  if(g.nt)G.route.marker(R.p[g.nt.vi],{color:"#f08c00",tip:"여기서 "+tName(g.nt.diff),perm:true,top:true});
  G.route.marker(R.goal,{color:"#128a5a",tip:R.n,perm:true})}
