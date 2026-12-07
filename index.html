@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>가스를 피해라 - 대피 경로</title>
+<style>
+body{margin:0;font-family:sans-serif;display:flex;flex-wrap:wrap;height:100vh}
+#panel{width:320px;padding:12px;box-sizing:border-box;overflow:auto;height:100%}
+#map{flex:1;min-width:300px;height:100%}
+label{display:block;margin-top:8px;font-size:14px}
+input,select,button{width:100%;box-sizing:border-box;padding:6px;margin-top:3px}
+#msg{margin-top:12px;padding:10px;background:#f0f0f0;white-space:pre-line;font-size:14px}
+small{color:#666}
+@media(max-width:700px){#panel{width:100%;height:50vh}#map{height:50vh;flex-basis:100%}}
+</style></head><body>
+<div id="panel">
+<h3>가스 노출 감지·대피 경로</h3>
+<small>센서값·기준은 수업용 가상값입니다. 실제 대피에 쓰지 마세요.<br>마커(내 위치·센서·대피소)는 끌어서 옮길 수 있어요.</small>
+<label>센서 선택<select id="sel"></select></label>
+<label>암모니아 측정값 (기준 25ppm)<input id="g0"></label>
+<label>염소 측정값 (기준 1ppm)<input id="g1"></label>
+<label>황화수소 측정값 (기준 10ppm)<input id="g2"></label>
+<button id="leak">선택한 센서에 누출 발생</button>
+<button id="calm">선택한 센서를 정상으로</button>
+<label>바람이 불어오는 방향: <b id="wdv"></b><input id="wd" type="range" min="0" max="359" value="180"></label>
+<label>풍속: <b id="wsv"></b><input id="ws" type="range" min="0" max="10" step="0.5" value="3"></label>
+<label><input type="checkbox" id="live" checked style="width:auto"> 실시간 바람 사용 (내 위치 기준)</label>
+<small id="wst">불러오는 중...</small>
+<button id="rand">임의 위치에 누출 발생</button>
+<small>또는 지도를 클릭하면 그 위치에서 누출이 발생해요.</small>
+<div id="msg"></div>
+<label>Tmap 앱 키<input id="key" type="password" placeholder="앱 키 붙여넣기"></label>
+<button id="savekey">키 저장하고 지도 불러오기</button>
+<button id="rekey">저장한 키 지우기</button>
+</div><div id="map"></div>
+<script>
+// 앱 키는 파일에 적지 않고 처음 열 때 입력 (이 브라우저에만 저장)
+let APP_KEY="";
+try{APP_KEY=localStorage.getItem("tmapKey")||""}catch(e){}
+let tmapLoadFailed=false;
+if(APP_KEY)document.write('<script onerror="tmapLoadFailed=true" src="https://apis.openapi.sk.com/tmap/jsv2?version=1&appKey='+encodeURIComponent(APP_KEY)+'"><\/script>');
+</script>
+<script>
+const $=id=>document.getElementById(id);
+function rekey(){try{localStorage.removeItem("tmapKey")}catch(e){}location.reload()}
+const GAS=["암모니아","염소","황화수소"], LIMIT=[25,1,10];
+const NORMAL=["2,3,2,3,2,3,2","0,0,0,0,0,0,0","1,1,2,1,1,1,1"];
+const LEAK=["3,4,999,30,48,60,72","0,0,0.2,0.8,1.5,2.1,2.4","1,1,1,2,1,1,1"];
+let start=[37.5651,126.9783];
+const sensors=[{n:"센서1",p:[37.5666,126.9781],d:[...LEAK]},{n:"센서2",p:[37.5650,126.9755],d:[...NORMAL]},{n:"센서3",p:[37.5680,126.9815],d:[...NORMAL]}];
+const shelters=[{n:"대피소 A",p:[37.5705,126.9784]},{n:"대피소 B",p:[37.5662,126.9845]},{n:"대피소 C",p:[37.5660,126.9712]}];
+
+// [이선우] 튀는 값 제거 후 최댓값
+const median=a=>{const s=[...a].sort((x,y)=>x-y),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2};
+function removeSpikes(v){return v.map((x,i)=>{const near=v.slice(Math.max(0,i-2),i+3),mid=median(near),sp=median(near.map(y=>Math.abs(y-mid)));
+ return x<0||Math.abs(x-mid)>3*Math.max(sp*1.4826,1,Math.abs(mid)*.1)?Math.max(mid,0):x})}
+const peak=t=>{const v=t.split(",").filter(s=>s.trim()!=="").map(Number).filter(Number.isFinite);return v.length?Math.max(...removeSpikes(v)):0};
+// [황진우] 위험 판정
+function judge(s){const pk=s.d.map(peak),over=[0,1,2].filter(i=>pk[i]>=LIMIT[i]);if(!over.length)return null;
+ let lv=Math.max(...over.map(i=>pk[i]/LIMIT[i]))<2?1:2;if(over.includes(0)&&over.includes(1))lv++;return{s,level:Math.min(lv,3),gases:over.map(i=>GAS[i])}}
+// [한상우] 확산 범위
+function area(level){const w=+$("wd").value,v=+$("ws").value;return{toward:(w+180)%360,dist:(80+50*v)*level,half:Math.max(20,60-8*v)}}
+const K=111320, cos=Math.cos(start[0]*Math.PI/180);
+const meters=(a,b)=>[(b[0]-a[0])*K,(b[1]-a[1])*K*cos];
+const offset=(p,n,e)=>[p[0]+n/K,p[1]+e/(K*cos)];
+const inDanger=(p,ex)=>ex.some(x=>{const a=area(x.level),[n,e]=meters(x.s.p,p),d=Math.hypot(n,e);
+ const diff=Math.abs(((Math.atan2(e,n)*180/Math.PI-a.toward+540)%360+360)%360-180);return d<=40*x.level||(d<=a.dist&&diff<=a.half)});
+// [설민기] 경로 검사: 위험 거리(m), 위험 구역에 새로 들어가면 null
+function checkRoute(pts,ex){let danger=0,left=!inDanger(pts[0],ex);
+ for(let k=1;k<pts.length;k++){const a=pts[k-1],b=pts[k],len=Math.hypot(...meters(a,b)),n=Math.max(1,Math.ceil(len/5));
+  for(let i=1;i<=n;i++){if(inDanger([a[0]+(b[0]-a[0])*i/n,a[1]+(b[1]-a[1])*i/n],ex)){if(left)return null;danger+=len/n}else left=true}}
+ return left?danger:null}
+// Tmap 보행자 경로
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function walk(points){const [a,b]=[points[0],points[points.length-1]];
+ const body={startX:a[1],startY:a[0],endX:b[1],endY:b[0],startName:"start",endName:"end",reqCoordType:"WGS84GEO",resCoordType:"WGS84GEO"};
+ if(points.length===3)body.passList=points[1][1]+","+points[1][0];
+ const r=await fetch("https://apis.openapi.sk.com/tmap/routes/pedestrian?version=1&format=json",{method:"POST",headers:{appKey:APP_KEY,"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)});
+ if(r.status!==200)throw new Error("Tmap 오류 "+r.status);const f=(await r.json()).features;
+ const pts=f.filter(x=>x.geometry.type==="LineString").flatMap(x=>x.geometry.coordinates.map(c=>[c[1],c[0]]));
+ return{pts:[a,...pts,b],dist:f[0].properties.totalDistance}}
+
+$("rekey").onclick=rekey;
+$("savekey").onclick=()=>{const k=$("key").value.trim();if(!k)return;
+ try{localStorage.setItem("tmapKey",k)}catch(e){$("msg").textContent="이 화면에서는 키를 저장할 수 없습니다. 파일을 내려받아 크롬에서 여세요.";return}location.reload()};
+function main(){
+const LL=p=>new Tmapv2.LatLng(p[0],p[1]);
+const map=new Tmapv2.Map("map",{center:LL(start),width:"100%",height:"100%",zoom:16,zoomControl:true,scrollwheel:true});
+let shapes=[],lines=[];
+const clear=a=>{a.forEach(o=>o.setMap(null));a.length=0};
+function pin(p,color,text,perm,move){const m=new Tmapv2.Marker({position:LL(p),map,draggable:true,title:text,label:perm?`<span style="background:#fff;color:${color};font-weight:bold">${text}</span>`:text.split(":")[0]});
+ m.addListener("dragend",()=>{const q=m.getPosition();move([q.lat(),q.lng()]);update()});shapes.push(m)}
+let seq=0,timer;
+function update(){seq++;clearTimeout(timer);clear(lines);clear(shapes);
+ $("wdv").textContent=$("wd").value+"° (0=북, 90=동)";$("wsv").textContent=$("ws").value+" m/s";
+ const ex=sensors.map(judge).filter(Boolean);
+ ex.forEach(x=>{const a=area(x.level),arc=[x.s.p];for(let i=-10;i<=10;i++){const t=(a.toward+a.half*i/10)*Math.PI/180;arc.push(offset(x.s.p,a.dist*Math.cos(t),a.dist*Math.sin(t)))}
+  shapes.push(new Tmapv2.Polygon({paths:arc.map(LL),strokeColor:"#DD0000",fillColor:"#DD0000",fillOpacity:.25,map}),new Tmapv2.Circle({center:LL(x.s.p),radius:40*x.level,strokeColor:"#DD0000",fillColor:"#DD0000",fillOpacity:.35,map}))});
+ sensors.forEach(s=>{const x=ex.find(e=>e.s===s);pin(s.p,x?"red":"gray",x?`${s.n}: 가스 노출 (${x.gases.join(", ")})`:`${s.n}: 정상`,!!x,p=>s.p=p)});
+ shelters.forEach(s=>pin(s.p,"green",s.n,false,p=>s.p=p));pin(start,"blue","내 위치",true,p=>start=p);
+ if(!ex.length){$("msg").textContent="가스 노출이 감지되지 않았습니다.";return}
+ const head=ex.map(x=>`⚠ ${x.s.n} 가스 노출: ${x.gases.join(", ")} (단계 ${x.level})`).join("\n");
+ $("msg").textContent=head+"\n대피 경로를 찾는 중...";const mine=seq;timer=setTimeout(()=>route(ex,head,mine),600)}
+async function route(ex,head,mine){let best=null,err="";const goals=shelters.filter(s=>!inDanger(s.p,ex));
+ const t=(+$("wd").value+180)*Math.PI/180,side=[-Math.sin(t)*300,Math.cos(t)*300];
+ const vias=[null,offset(start,...side),offset(start,-side[0],-side[1])];
+ for(const via of vias){if(via&&(best||inDanger(via,ex)))continue;
+  for(const g of goals){if(mine!==seq)return;
+   try{const r=await walk(via?[start,via,g.p]:[start,g.p]);if(mine!==seq)return;const d=checkRoute(r.pts,ex);
+    if(d!==null&&(!best||d<best.d||(d===best.d&&r.dist<best.dist)))best={...r,d,n:g.n}}catch(e){err=e.message}
+   await sleep(1100)}}
+ if(mine!==seq)return;
+ if(best){lines.push(new Tmapv2.Polyline({path:best.pts.map(LL),strokeColor:"#0044DD",strokeWeight:6,map}));$("msg").textContent=`${head}\n\n추천: ${best.n}, 약 ${Math.round(best.dist)} m\n위험 구역 통과 ${Math.round(best.d)} m`}
+ else $("msg").textContent=head+"\n\n안전한 경로를 찾지 못했습니다. 실내 대피 후 구조를 요청하세요."+(err?"\n(경로 요청 오류: "+err+")":"")}
+sensors.forEach((s,i)=>$("sel").add(new Option(s.n,i)));
+const cur=()=>sensors[$("sel").value];
+const fill=()=>cur().d.forEach((v,i)=>$("g"+i).value=v);
+$("sel").onchange=fill;
+[0,1,2].forEach(i=>$("g"+i).onchange=()=>{cur().d[i]=$("g"+i).value;update()});
+$("leak").onclick=()=>{cur().d=[...LEAK];fill();update()};
+$("calm").onclick=()=>{cur().d=[...NORMAL];fill();update()};
+$("wd").oninput=$("ws").oninput=update;
+
+async function liveWind(){if(!$("live").checked)return;
+ try{const r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${start[0]}&longitude=${start[1]}&current=wind_speed_10m,wind_direction_10m&wind_speed_unit=ms`,{signal:AbortSignal.timeout(8000)});
+  if(!r.ok)throw new Error(r.status);const c=(await r.json()).current;
+  $("wd").value=Math.round(c.wind_direction_10m);$("ws").value=Math.min(10,Math.round(c.wind_speed_10m*2)/2);
+  $("wst").textContent=`실시간 바람: ${Math.round(c.wind_direction_10m)}°, ${c.wind_speed_10m} m/s (${c.time} 기준, 5분마다 갱신)`;update()}
+ catch(e){$("wst").textContent="실시간 바람을 못 불러왔어요 ("+e.message+"). 슬라이더 값을 사용합니다."}}
+function setLeak(p){sensors[0].p=p;sensors[0].d=[...LEAK];if($("sel").value==="0")fill();update()}
+$("live").onchange=()=>{$("wd").disabled=$("ws").disabled=$("live").checked;liveWind()};
+$("rand").onclick=()=>{const a=Math.random()*2*Math.PI,d=80+Math.random()*220;setLeak(offset(start,d*Math.cos(a),d*Math.sin(a)))};
+setInterval(liveWind,300000);
+map.addListener("click",e=>setLeak([e.latLng.lat(),e.latLng.lng()]));
+$("wd").disabled=$("ws").disabled=true;
+fill();update();liveWind();
+}
+if(window.Tmapv2&&Tmapv2.Map)main();
+else $("msg").textContent=!APP_KEY?"Tmap 앱 키를 입력하고 저장 버튼을 누르세요."
+ :tmapLoadFailed?"Tmap 스크립트 요청이 실패했습니다.\n1) 앱 키가 정확한지\n2) 앱에 Tmap API 사용 신청이 되었는지\n3) 인터넷·학교망 차단이 없는지 확인하세요."
+ :"Tmap 지도가 준비되지 않았습니다.\n앱 안의 미리보기가 아니라 크롬에서 열었는지 확인하세요.\n현재 주소 방식: "+location.protocol;
+</script></body></html>
