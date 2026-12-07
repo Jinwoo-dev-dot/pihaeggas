@@ -1,4 +1,10 @@
 <!DOCTYPE html>
+<!--
+  가스 누출 대피 안내 시스템 — 1학년 6모둠 정보 프로젝트
+  v1.1  (2026-12-07)  Tmap 지도가 빈 화면으로 나오던 문제 수정(숨긴 상태로 지도를 만들어 크기가 0이 됨),
+                      지도 엔진 전환 배지 추가, 표시 실패 감지 추가
+  v1.0  (2026-12-07)  11장 슬라이드로 분리, 글꼴·색 정리, 경로 후보 비교표 추가
+-->
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>가스 누출 대피 안내 시스템</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/static/pretendard.min.css">
@@ -13,6 +19,7 @@ font-size:14px;line-height:1.55;-webkit-font-smoothing:antialiased;letter-spacin
 /* header */
 header{display:flex;align-items:center;gap:12px;padding:10px 16px;background:var(--card);border-bottom:1px solid var(--line);overflow:hidden}
 .brand{font-weight:800;font-size:15px;letter-spacing:-.03em;flex:none;white-space:nowrap}
+.brand em{font-style:normal;font-size:10.5px;font-weight:700;color:var(--sub);background:#f0f2f7;border-radius:5px;padding:1px 5px;margin-left:2px;vertical-align:1px}
 .brand span{color:var(--accent)}
 nav{display:flex;gap:4px;flex-wrap:wrap;flex:none}
 .dot{width:26px;height:26px;border-radius:50%;border:0;background:#edf0f6;color:var(--sub);font-size:11px;font-weight:700;cursor:pointer;padding:0;
@@ -30,8 +37,8 @@ font-family:inherit;transition:.15s}
 #panel.hide{display:none}
 #stage{flex:1;position:relative;min-width:0;background:var(--bg)}
 #map,#chart,#board{position:absolute;inset:0}
-#chart,#board{overflow:auto;padding:26px 30px;background:var(--bg);display:none}
-#map{display:none}
+#chart,#board{overflow:auto;padding:26px 30px;background:var(--bg);display:none;z-index:5}
+#map{z-index:1}
 /* panel */
 .kicker{font-size:11px;font-weight:800;letter-spacing:.08em;color:var(--accent);text-transform:uppercase}
 h2{font-size:21px;font-weight:800;letter-spacing:-.035em;margin:3px 0 6px}
@@ -109,9 +116,9 @@ color:#344054;font-size:20px;line-height:1;cursor:pointer;box-shadow:var(--shado
 @media(max-width:860px){#wrap{flex-direction:column}#panel{width:100%;height:47%}.cover h1{font-size:30px}}
 </style></head><body>
 <header>
-<div class="brand">가스 누출 <span>대피 안내 시스템</span></div>
+<div class="brand">가스 누출 <span>대피 안내 시스템</span> <em id="ver"></em></div>
 <nav id="nav"></nav>
-<div class="hmeta"><span class="tag" id="eng">지도</span><span id="pno"></span>
+<div class="hmeta"><button class="tag" id="swap" title="지도 엔진 전환" style="border:0;cursor:pointer;font-family:inherit"><span id="eng">지도</span></button><span id="pno"></span>
 <input id="key" type="password" placeholder="Tmap 앱 키(선택)"><button id="savekey">저장</button><button id="clrkey">삭제</button></div>
 </header>
 <div id="wrap">
@@ -216,12 +223,14 @@ color:#344054;font-size:20px;line-height:1;cursor:pointer;box-shadow:var(--shado
 <div id="pager"><button id="prev" title="이전 (←)">‹</button><button id="next" title="다음 (→)">›</button></div></main></div>
 
 <script>
-let KEY="";try{KEY=localStorage.getItem("tmapKey")||""}catch(e){}
-if(KEY)document.write('<script src="https://apis.openapi.sk.com/tmap/jsv2?version=1&appKey='+encodeURIComponent(KEY)+'"><\/script>');
+let KEY="",ENG="";try{KEY=localStorage.getItem("tmapKey")||"";ENG=localStorage.getItem("mapEngine")||""}catch(e){}
+if(KEY&&ENG!=="osm")document.write('<script src="https://apis.openapi.sk.com/tmap/jsv2?version=1&appKey='+encodeURIComponent(KEY)+'"><\/script>');
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
+const VER="v1.1";
 const $=id=>document.getElementById(id);
+$("ver").textContent=VER;
 $("savekey").onclick=()=>{const k=$("key").value.trim();if(!k)return;try{localStorage.setItem("tmapKey",k)}catch(e){alert("이 화면에서는 저장할 수 없어요. 파일을 내려받아 크롬에서 여세요.");return}location.reload()};
 $("clrkey").onclick=()=>{try{localStorage.removeItem("tmapKey")}catch(e){}location.reload()};
 
@@ -229,6 +238,8 @@ $("clrkey").onclick=()=>{try{localStorage.removeItem("tmapKey")}catch(e){}locati
 const useTmap=!!(window.Tmapv2&&Tmapv2.Map);
 const noMap=!useTmap&&typeof L==="undefined";
 $("eng").textContent=useTmap?"Tmap":(noMap?"지도 불러오기 실패":"OpenStreetMap");
+$("swap").onclick=()=>{try{localStorage.setItem("mapEngine",useTmap?"osm":"tmap")}catch(e){}location.reload()};
+$("swap").title=useTmap?"OpenStreetMap으로 전환":"Tmap으로 전환";
 const dotHtml=c=>`<div style="width:14px;height:14px;border-radius:50%;border:2.5px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.45);background:${c}"></div>`;
 const Leaf={init(c){this.map=L.map("map",{zoomControl:true}).setView(c,16);
   L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png",{attribution:"© OpenStreetMap contributors © CARTO"}).addTo(this.map)},
@@ -528,7 +539,7 @@ $("gpsNav").onclick=()=>{if(!navigator.geolocation){$("gpsst").textContent="이 
   {enableHighAccuracy:true,maximumAge:3000,timeout:20000})};
 
 /* ===== 표지·정리 ===== */
-const coverHTML=`<div class="cover"><div class="kicker">1학년 6모둠 정보 프로젝트</div>
+const coverHTML=`<div class="cover"><div class="kicker" style="text-transform:none">1학년 6모둠 정보 프로젝트 · ${VER}</div>
 <h1>가스 누출 <em>대피 안내</em> 시스템</h1>
 <p>센서 신호를 보정해 누출을 판정하고, 실시간 바람으로 확산을 예측해<br>위험 구역을 피하는 대피 경로를 안내합니다</p>
 <div class="flow">
@@ -554,7 +565,6 @@ function go(n){stopWalk();
  document.querySelectorAll(".dot").forEach((b,i)=>{b.classList.toggle("on",i===n);b.classList.toggle("done",i<n)});
  $("pno").textContent=(n+1)+" / "+SL.length;
  $("panel").classList.toggle("hide",!!s.full);
- $("map").style.display=s.st==="map"?"block":"none";
  $("chart").style.display=s.st==="chart"?"block":"none";
  $("board").style.display=s.st==="board"?"block":"none";
  sensors.forEach(analyze);leakState();
@@ -585,6 +595,8 @@ document.onkeydown=e=>{if(/INPUT|TEXTAREA|SELECT/.test(document.activeElement.ta
 setInterval(liveWind,60000);
 
 placeAll();initMap();sensors.forEach(s=>genSensor(s,false));sensors.forEach(analyze);
+if(useTmap)setTimeout(()=>{if($("map").querySelectorAll("img,canvas").length<2){
+ $("eng").textContent="Tmap 표시 실패 → 눌러서 OSM으로";$("swap").style.background="#fdecee";$("swap").style.color="#e0323c"}},5000);
 $("tv").textContent="8.0분";syncWind();fillText();go(0);liveWind();
 if(KEY&&!useTmap)$("eng").textContent="OpenStreetMap (Tmap 실패)";
 </script></body></html>
