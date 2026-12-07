@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <!--
   가스 누출 대피 안내 시스템 — 1학년 6모둠 정보 프로젝트
+  v1.4  (2026-12-07)  확산이 슬라이드에 들어가면 자동 재생, 애니메이션 중 확산 영역만 다시 그려 부드럽게
   v1.3  (2026-12-07)  2번 슬라이드에 원본/보정 후 전환 탭과 크게 보기 추가
   v1.2  (2026-12-07)  센서 측정값을 입력칸 아래 미니 그래프와 지도 위 실시간 그래프로 표시
   v1.1  (2026-12-07)  Tmap 지도가 빈 화면으로 나오던 문제 수정(숨긴 상태로 지도를 만들어 크기가 0이 됨),
@@ -249,7 +250,7 @@ if(KEY&&ENG!=="osm")document.write('<script src="https://apis.openapi.sk.com/tma
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
-const VER="v1.3";
+const VER="v1.4";
 const $=id=>document.getElementById(id);
 $("ver").textContent=VER;
 $("savekey").onclick=()=>{const k=$("key").value.trim();if(!k)return;try{localStorage.setItem("tmapKey",k)}catch(e){alert("이 화면에서는 저장할 수 없어요. 파일을 내려받아 크롬에서 여세요.");return}location.reload()};
@@ -355,6 +356,11 @@ function initMap(){if(noMap){$("map").innerHTML='<div style="padding:40px;text-a
   ["plume","sen","route","shel","me","wind"].forEach(k=>G[k]={clear(){},marker(){},poly(){},circle(){},line(){}});return}
  E.init(center);["plume","sen","route","shel","me","wind"].forEach(k=>G[k]=E.group());
  E.onClick(p=>{if(cur===2){sensors[+$("sel").value].p=p;render()}})}
+function renderPlume(withPlume){if(noMap||!G.plume)return;G.plume.clear();if(!LK)return;
+ if(withPlume){const front=SL[cur].v==="plume"?wind.speed*60*tmin:4000;
+  [0,1,2].forEach(lv=>{const pg=plume(lv,front);if(pg)G.plume.poly(pg,{color:COL[lv],fill:.34})});
+  G.plume.circle(LK.p,Math.min(30+front/20,60),{color:"#e0323c",fill:.5})}
+ G.plume.marker(LK.p,{color:"#e0323c",tip:"⚠ 누출 지점",perm:true,top:true})}
 function render(){const V=SL[cur].v;Object.values(G).forEach(g=>g.clear());if(V==="none")return;
  const showPlume=["plume","route","nav"].includes(V);
  if(V==="site"||V==="sensor")sensors.forEach(s=>G.sen.marker(s.p,{color:s.leak&&V==="sensor"?"#e0323c":"#98a2b3",tip:s.n+(s.leak&&V==="sensor"?" · 누출 설정":""),perm:V==="sensor"&&s.leak,drag:q=>{s.p=q;render()}}));
@@ -362,10 +368,7 @@ function render(){const V=SL[cur].v;Object.values(G).forEach(g=>g.clear());if(V=
  if(V!=="site"&&V!=="sensor")shelters.forEach(s=>G.shel.marker(s.p,{color:"#128a5a",tip:s.n,perm:true}));
  else shelters.forEach(s=>G.shel.marker(s.p,{color:"#128a5a",tip:s.n,drag:q=>{s.p=q;render()}}));
  if((V==="wind"||showPlume)&&LK){
-  if(showPlume){const front=V==="plume"?wind.speed*60*tmin:4000;
-   [0,1,2].forEach(lv=>{const pg=plume(lv,front);if(pg)G.plume.poly(pg,{color:COL[lv],fill:.34})});
-   G.plume.circle(LK.p,Math.min(30+front/20,60),{color:"#e0323c",fill:.5})}
-  G.plume.marker(LK.p,{color:"#e0323c",tip:"⚠ 누출 지점",perm:true,top:true});
+  renderPlume(showPlume);
   const t=rad(toward()),tip=offset(LK.p,170*Math.cos(t),170*Math.sin(t));
   G.wind.line([LK.p,tip],{color:"#344054",weight:3,dash:true});
   G.wind.marker(tip,{color:"#344054",tip:`바람 ${wind.speed.toFixed(1)} m/s`,perm:true})}
@@ -496,9 +499,13 @@ $("wd").oninput=$("ws").oninput=()=>{wind.dir=+$("wd").value;wind.speed=+$("ws")
 
 /* ===== 7 확산 ===== */
 let playP=null;
-$("tm").oninput=()=>{tmin=+$("tm").value;$("tv").textContent=tmin.toFixed(1)+"분";render()};
-$("play3").onclick=()=>{if(playP){clearInterval(playP);playP=null;$("play3").textContent="▶ 확산 재생";return}
- $("play3").textContent="■ 멈춤";let t=0;playP=setInterval(()=>{t+=.12;if(t>8)t=0;$("tm").value=t;$("tm").oninput()},250)};
+const setT=t=>{tmin=t;$("tm").value=t;$("tv").textContent=t.toFixed(1)+"분";renderPlume(true)};
+function stopPlay(done){if(playP){clearInterval(playP);playP=null}$("play3").textContent=done?"↻ 다시 재생":"▶ 확산 재생"}
+function playDiffusion(){stopPlay();const t0=performance.now();$("play3").textContent="■ 멈춤";
+ playP=setInterval(()=>{const t=Math.min(8,(performance.now()-t0)/1000*1.2);setT(t);
+  if(t>=8){stopPlay(true)}},150)}
+$("tm").oninput=()=>{if(playP)stopPlay();setT(+$("tm").value)};
+$("play3").onclick=()=>{if(playP){stopPlay();return}playDiffusion()};
 
 /* ===== 8·9 경로·안내 [설민기] ===== */
 let R=null,walkId=null,gpsId=null,lastRe=0,busy=false,cand=[];
@@ -625,12 +632,13 @@ function go(n){stopWalk();
  if(n===5)drawJudge();
  if(n===6){if(wind.live&&(!fetchedAt||Math.hypot(...meters(fetchedAt,LK?LK.p:center))>3000))liveWind();syncWind()}
  if(n===7){tmin=+$("tm").value;$("tv").textContent=tmin.toFixed(1)+"분";
+  if(LK)setTimeout(()=>{if(cur===7)playDiffusion()},450);
   $("alert7").innerHTML=LK?`<div class="alert bad">⚠ 가스 누출 발생<span class="s">${LK.s.n} · 위험 단계 ${LK.s.j.level} · 바람 ${wind.dir}° ${wind.speed.toFixed(1)} m/s</span></div>`
    :`<div class="alert good">✔ 누출이 감지되지 않았습니다</div>`}
  if(n===8){if(LK&&!R&&!busy)findRoute(me);renderCand()}
  if(n===9){if(!LK)$("rstat").textContent="누출이 없어 대피할 필요가 없어요.";else if(!R&&!busy)findRoute(me);else onMove()}
  if(n===10)$("board").innerHTML=endHTML();
- if(!noMap){const pl=LK?plume(0,n===7?wind.speed*60*tmin:4000):null;
+ if(!noMap){const pl=LK?plume(0,n===7?wind.speed*60*8:4000):null;
   if(n===1||n===2)fit([center,...sensors.map(x=>x.p)],1.6);
   else if(n===6&&LK)fit([LK.p,...(pl||[])],1.3);
   else if(n===7&&LK)fit([LK.p,me,...(pl||[])],1.2);
