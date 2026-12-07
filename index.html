@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <!--
   가스 누출 대피 안내 시스템 — 1학년 6모둠 정보 프로젝트
+  v1.3  (2026-12-07)  2번 슬라이드에 원본/보정 후 전환 탭과 크게 보기 추가
+  v1.2  (2026-12-07)  센서 측정값을 입력칸 아래 미니 그래프와 지도 위 실시간 그래프로 표시
   v1.1  (2026-12-07)  Tmap 지도가 빈 화면으로 나오던 문제 수정(숨긴 상태로 지도를 만들어 크기가 0이 됨),
                       지도 엔진 전환 배지 추가, 표시 실패 감지 추가
   v1.0  (2026-12-07)  11장 슬라이드로 분리, 글꼴·색 정리, 경로 후보 비교표 추가
@@ -82,6 +84,7 @@ tr:last-child td{border-bottom:0}
 .stp i{font-style:normal;font-size:12.5px;line-height:1.45}
 .stp.on i{font-weight:600}
 canvas{display:block;background:#fff;border:1px solid var(--line);border-radius:12px;margin-top:10px;max-width:100%}
+canvas.mini{margin-top:4px;border-radius:8px;width:100%;height:54px}
 .leg{display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:11.5px;color:var(--sub)}
 .leg i{width:12px;height:12px;border-radius:3px;display:inline-block;margin-right:5px;vertical-align:-1px;opacity:.75}
 /* nav card */
@@ -108,7 +111,21 @@ h3{font-size:16px;font-weight:800;letter-spacing:-.03em;margin:0 0 10px}
 .ttl{font-size:19px;font-weight:800;letter-spacing:-.035em;margin:0 0 14px}
 #found button{text-align:left;font-size:12px;padding:7px 10px}
 .leaflet-container{font-family:inherit}
+#sgraph{position:absolute;left:14px;right:14px;bottom:14px;z-index:6;background:rgba(255,255,255,.97);
+border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:10px 12px 8px;display:none}
+#sgraph.on{display:block}#sgraph.min #sgc{display:none}#sgraph.min #sgbig{display:none}
+#sgraph.big{top:14px;overflow:auto}#sgraph.big #sgc{flex-direction:column}#sgraph.big .sgh{padding-right:104px}
+.sgh{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--sub);margin-bottom:2px}
+.sgh b{font-size:13px;color:var(--ink);letter-spacing:-.02em}
+.sgh>button{border:1px solid var(--line);background:#fff;border-radius:7px;padding:3px 9px;font-size:11.5px;cursor:pointer;font-family:inherit;color:var(--sub)}
+.sgh>button:hover{background:#f7f9fd}
+.sgh #sgnote{margin-left:auto}
+.segs{display:inline-flex;background:#eef1f6;border-radius:8px;padding:2px;gap:2px}
+.seg{border:0;background:transparent;border-radius:6px;padding:3px 11px;font-size:11.5px;font-weight:700;color:var(--sub);cursor:pointer;font-family:inherit}
+.seg.on{background:#fff;color:var(--accent);box-shadow:0 1px 3px rgba(16,24,40,.12)}
+#sgc{display:flex;gap:8px}#sgc canvas{margin-top:6px;flex:1;min-width:0}
 #pager{position:absolute;right:18px;bottom:18px;z-index:1200;display:flex;gap:8px}
+#sgraph.on~#pager{bottom:auto;top:14px}
 #pager button{width:42px;height:42px;border-radius:50%;border:1px solid var(--line);background:rgba(255,255,255,.96);
 color:#344054;font-size:20px;line-height:1;cursor:pointer;box-shadow:var(--shadow);font-family:inherit;transition:.12s}
 #pager button:hover:not(:disabled){background:var(--accent);color:#fff;border-color:var(--accent)}
@@ -141,9 +158,9 @@ color:#344054;font-size:20px;line-height:1;cursor:pointer;box-shadow:var(--shado
 <section id="s2"><div class="kicker">Step 2</div><h2>센서 측정값 입력</h2>
 <p class="lead">센서 3대가 2초 간격으로 40번 측정합니다.</p>
 <label>센서 선택<select id="sel"></select></label>
-<label>암모니아 <span style="color:var(--sub);font-weight:400">기준 25 ppm</span><textarea id="t0"></textarea></label>
-<label>염소 <span style="color:var(--sub);font-weight:400">기준 1 ppm</span><textarea id="t1"></textarea></label>
-<label>황화수소 <span style="color:var(--sub);font-weight:400">기준 10 ppm</span><textarea id="t2"></textarea></label>
+<label>암모니아 <span style="color:var(--sub);font-weight:400">기준 25 ppm</span><textarea id="t0"></textarea><canvas class="mini" id="m0" width="316" height="54"></canvas></label>
+<label>염소 <span style="color:var(--sub);font-weight:400">기준 1 ppm</span><textarea id="t1"></textarea><canvas class="mini" id="m1" width="316" height="54"></canvas></label>
+<label>황화수소 <span style="color:var(--sub);font-weight:400">기준 10 ppm</span><textarea id="t2"></textarea><canvas class="mini" id="m2" width="316" height="54"></canvas></label>
 <label>센서 잡음 크기<span class="val" id="nv"></span><input id="noise" type="range" min="0" max="3" step="0.1" value="1"></label>
 <label>센서 오류(튀는 값) 확률<span class="val" id="fv"></span><input id="fault" type="range" min="0" max="15" step="1" value="5"></label>
 <div class="row"><button class="btn" id="gen">정상값 재생성</button><button class="btn" id="leakSel">이 센서에 누출</button></div>
@@ -220,6 +237,10 @@ color:#344054;font-size:20px;line-height:1;cursor:pointer;box-shadow:var(--shado
 <div class="foot"><button class="btn go" data-g="9">←</button><button class="btn go" data-g="0">처음으로</button></div></section>
 </aside>
 <main id="stage"><div id="map"></div><div id="chart"></div><div id="board"></div>
+<div id="sgraph"><div class="sgh"><b id="sgt"></b>
+<span class="segs"><button id="sgraw" class="seg on">원본</button><button id="sgfix" class="seg">보정 후</button></span>
+<span id="sgnote">2초 간격 40회 측정</span>
+<button id="sgbig">크게 보기</button><button id="sgtog">접기</button></div><div id="sgc"></div></div>
 <div id="pager"><button id="prev" title="이전 (←)">‹</button><button id="next" title="다음 (→)">›</button></div></main></div>
 
 <script>
@@ -228,7 +249,7 @@ if(KEY&&ENG!=="osm")document.write('<script src="https://apis.openapi.sk.com/tma
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
-const VER="v1.1";
+const VER="v1.3";
 const $=id=>document.getElementById(id);
 $("ver").textContent=VER;
 $("savekey").onclick=()=>{const k=$("key").value.trim();if(!k)return;try{localStorage.setItem("tmapKey",k)}catch(e){alert("이 화면에서는 저장할 수 없어요. 파일을 내려받아 크롬에서 여세요.");return}location.reload()};
@@ -355,15 +376,33 @@ function render(){const V=SL[cur].v;Object.values(G).forEach(g=>g.clear());if(V=
 /* ===== 1·2 ===== */
 sensors.forEach((s,i)=>["sel","sel3","sel4"].forEach(id=>$(id).add(new Option(s.n,i))));
 const fmt=a=>a.map(v=>Number.isFinite(v)?v:"").join(",");
-const fillText=()=>{const s=sensors[+$("sel").value];[0,1,2].forEach(i=>$("t"+i).value=fmt(s.data[i]))};
-[0,1,2].forEach(i=>$("t"+i).onchange=()=>{const s=sensors[+$("sel").value];s.data[i]=$("t"+i).value.split(",").map(x=>x.trim()===""?NaN:+x);s.leak=false;sensors.forEach(analyze);render()});
+let sgMode=0;
+function drawSensor(){const s=sensors[+$("sel").value];
+ [0,1,2].forEach(i=>{const cv=$("m"+i),r=cv.getBoundingClientRect();
+  if(r.width){cv.width=Math.round(r.width);cv.height=54}drawChart(cv,s.pl[i],GAS[i],0,2)});
+ if(cur!==2)return;
+ const G0=$("sgraph"),big=G0.classList.contains("big"),st=$("stage");
+ $("sgt").textContent=`${s.n} · ${sgMode?"잡음 보정 후":"원본 측정값"}${s.leak?" · 누출 발생":""}`;
+ $("sgnote").textContent=sgMode?"범위 밖·튀는 값 제거 + 이동평균 (회색 = 원본)":"2초 간격 40회 측정 · 보정 전";
+ const box=$("sgc");box.innerHTML="";
+ const w=big?Math.max(300,st.clientWidth-52):Math.max(180,Math.floor((st.clientWidth-68)/3));
+ const h=big?Math.max(120,Math.floor((st.clientHeight-96)/3)-10):132;
+ GAS.forEach((g,i)=>{const cv=document.createElement("canvas");cv.width=w;cv.height=h;box.appendChild(cv);drawChart(cv,s.pl[i],g,sgMode?3:0)})}
+const fillText=()=>{const s=sensors[+$("sel").value];[0,1,2].forEach(i=>$("t"+i).value=fmt(s.data[i]));drawSensor()};
+[0,1,2].forEach(i=>$("t"+i).onchange=()=>{const s=sensors[+$("sel").value];s.data[i]=$("t"+i).value.split(",").map(x=>x.trim()===""?NaN:+x);s.leak=false;sensors.forEach(analyze);drawSensor();render()});
 $("sel").onchange=fillText;
+$("sgtog").onclick=()=>{const g=$("sgraph");g.classList.toggle("min");if(g.classList.contains("min"))g.classList.remove("big"),$("sgbig").textContent="크게 보기";
+ $("sgtog").textContent=g.classList.contains("min")?"펼치기":"접기";if(!g.classList.contains("min"))drawSensor()};
+$("sgbig").onclick=()=>{const g=$("sgraph");g.classList.toggle("big");$("sgbig").textContent=g.classList.contains("big")?"작게 보기":"크게 보기";drawSensor()};
+const setMode=m=>{sgMode=m;$("sgraw").classList.toggle("on",!m);$("sgfix").classList.toggle("on",!!m);drawSensor()};
+$("sgraw").onclick=()=>setMode(0);$("sgfix").onclick=()=>setMode(1);
+addEventListener("resize",()=>{if(cur===2)drawSensor()});
 const syncN=()=>{$("nv").textContent=(+$("noise").value).toFixed(1)+"배";$("fv").textContent=$("fault").value+"%"};
 $("noise").oninput=$("fault").oninput=syncN;syncN();
-$("gen").onclick=()=>{sensors.forEach(s=>genSensor(s,false));sensors.forEach(analyze);fillText();render()};
-$("leakSel").onclick=()=>{genSensor(sensors[+$("sel").value],true);sensors.forEach(analyze);fillText();render()};
+$("gen").onclick=()=>{sensors.forEach(s=>genSensor(s,false));sensors.forEach(analyze);sgMode=0;$("sgraw").classList.add("on");$("sgfix").classList.remove("on");fillText();render()};
+$("leakSel").onclick=()=>{genSensor(sensors[+$("sel").value],true);sensors.forEach(analyze);sgMode=0;$("sgraw").classList.add("on");$("sgfix").classList.remove("on");fillText();render()};
 $("leakRand").onclick=()=>{sensors.forEach(s=>genSensor(s,false));const s=sensors[Math.floor(Math.random()*3)],a=Math.random()*6.283,d=100+Math.random()*150;
- s.p=offset(center,d*Math.cos(a),d*Math.sin(a));genSensor(s,true);sensors.forEach(analyze);$("sel").value=sensors.indexOf(s);fillText();render()};
+ s.p=offset(center,d*Math.cos(a),d*Math.sin(a));genSensor(s,true);sensors.forEach(analyze);$("sel").value=sensors.indexOf(s);sgMode=0;$("sgraw").classList.add("on");$("sgfix").classList.remove("on");fillText();render()};
 function setCenter(c){center=c;placeAll();if(!noMap)E.center(c,16);fetchedAt=null;liveWind();render()}
 $("find").onclick=async()=>{$("found").innerHTML='<small>검색 중...</small>';
  try{const r=await fetch("https://nominatim.openstreetmap.org/search?format=json&limit=5&accept-language=ko&q="+encodeURIComponent($("q").value),{signal:AbortSignal.timeout(10000)});
@@ -380,23 +419,33 @@ $("gpsCenter").onclick=()=>navigator.geolocation?navigator.geolocation.getCurren
 
 /* ===== 3·4 그래프 ===== */
 let stg=3,playId=null;
-function drawChart(cv,pl,g,st){const x=cv.getContext("2d"),W=cv.width,H=cv.height,L=54,Rp=16,Tp=30,B=24;
+function drawChart(cv,pl,g,st,cp){const tiny=cp===2,x=cv.getContext("2d"),W=cv.width,H=cv.height;
+ const L=tiny?8:(cp?40:54),Rp=tiny?8:(cp?10:16),Tp=tiny?17:(cp?24:30),B=tiny?7:(cp?16:24);
  x.fillStyle="#fff";x.fillRect(0,0,W,H);
  const cu=[pl.s0,pl.s1,pl.s2,pl.s3][st],ymax=Math.max(g.lim*1.6,...pl.s3)*1.15,
   X=i=>L+(W-L-Rp)*i/(NS-1),Y=v=>Tp+(H-Tp-B)*(1-Math.min(v,ymax)/ymax);
- x.font="11px Pretendard,sans-serif";x.strokeStyle="#eef1f6";x.fillStyle="#98a2b3";x.textAlign="right";
- for(let k=0;k<=4;k++){const y=Tp+(H-Tp-B)*k/4;x.beginPath();x.moveTo(L,y);x.lineTo(W-Rp,y);x.stroke();x.fillText((ymax*(1-k/4)).toFixed(ymax<5?2:0),L-6,y+4)}
- x.setLineDash([6,4]);x.strokeStyle="#e0323c";x.beginPath();x.moveTo(L,Y(g.lim));x.lineTo(W-Rp,Y(g.lim));x.stroke();x.setLineDash([]);
- x.fillStyle="#e0323c";x.textAlign="left";x.font="700 11px Pretendard,sans-serif";x.fillText("위험 기준 "+g.lim+" ppm",L+5,Y(g.lim)-5);
+ if(!tiny){const n=cp?2:4;x.font=(cp?"10px":"11px")+" Pretendard,sans-serif";x.strokeStyle="#eef1f6";x.fillStyle="#98a2b3";x.textAlign="right";
+  for(let k=0;k<=n;k++){const y=Tp+(H-Tp-B)*k/n;x.beginPath();x.moveTo(L,y);x.lineTo(W-Rp,y);x.stroke();
+   x.fillText((ymax*(1-k/n)).toFixed(ymax<5?2:0),L-6,y+4)}}
+ x.setLineDash([5,4]);x.strokeStyle="#f0a0a6";x.beginPath();x.moveTo(L,Y(g.lim));x.lineTo(W-Rp,Y(g.lim));x.stroke();x.setLineDash([]);
+ if(!tiny){x.fillStyle="#e0323c";x.textAlign="left";x.font="700 "+(cp?10:11)+"px Pretendard,sans-serif";
+  x.fillText(cp?"기준 "+g.lim:"위험 기준 "+g.lim+" ppm",L+5,Y(g.lim)-4)}
  const line=(a,c,w)=>{x.strokeStyle=c;x.lineWidth=w;x.lineJoin="round";x.beginPath();let f=true;
   a.forEach((v,i)=>{if(!Number.isFinite(v))return;f?x.moveTo(X(i),Y(v)):x.lineTo(X(i),Y(v));f=false});x.stroke();x.lineWidth=1};
- if(st>0)line(pl.s0,"#d7dce6",1.2);line(cu,"#3b6bff",2.6);
- const mark=(set,c)=>{x.strokeStyle=c;x.fillStyle=c;x.lineWidth=2;set.forEach(i=>{const v=Number.isFinite(pl.s0[i])?pl.s0[i]:0,cx=X(i),cy=Y(v);
-  x.beginPath();x.moveTo(cx-4,cy-4);x.lineTo(cx+4,cy+4);x.moveTo(cx+4,cy-4);x.lineTo(cx-4,cy+4);x.stroke();
-  if(v>ymax){x.textAlign="center";x.font="700 10px Pretendard,sans-serif";x.fillText("▲"+v,cx,Tp-4)}});x.lineWidth=1};
- if(st>=1)mark(pl.bad1,"#e0323c");if(st>=2)mark(pl.bad2,"#f08c00");
- x.fillStyle="#101828";x.font="800 13px Pretendard,sans-serif";x.textAlign="left";x.fillText(g.n,L,18);
- x.fillStyle="#667085";x.font="12px Pretendard,sans-serif";x.fillText(`원본 최대 ${pl.rawPeak.toFixed(1)} → 보정 후 ${pl.peak.toFixed(1)} ppm`,L+58,18)}
+ if(st>0)line(pl.s0,"#d7dce6",1.2);line(cu,"#3b6bff",tiny?1.6:2.6);
+ if(!tiny){const mark=(set,c)=>{x.strokeStyle=c;x.fillStyle=c;x.lineWidth=2;
+   set.forEach(i=>{const v=Number.isFinite(pl.s0[i])?pl.s0[i]:0,cx=X(i),cy=Y(v);
+    x.beginPath();x.moveTo(cx-4,cy-4);x.lineTo(cx+4,cy+4);x.moveTo(cx+4,cy-4);x.lineTo(cx-4,cy+4);x.stroke();
+    if(v>ymax){x.textAlign="center";x.font="700 10px Pretendard,sans-serif";x.fillText("\u25b2"+v,cx,Tp-4)}});x.lineWidth=1};
+  if(st>=1)mark(pl.bad1,"#e0323c");if(st>=2)mark(pl.bad2,"#f08c00")}
+ const over=pl.rawPeak>=g.lim;
+ x.textAlign="left";x.fillStyle="#101828";x.font="800 "+(tiny?10.5:cp?11:13)+"px Pretendard,sans-serif";
+ const ty=tiny?12:(cp?14:18),tx=tiny?8:(cp?6:L);x.fillText(g.n,tx,ty);
+ const tw=x.measureText(g.n).width+8;
+ x.fillStyle=over?"#e0323c":"#667085";x.font=(tiny?9.5:cp?10:12)+"px Pretendard,sans-serif";
+ x.fillText(tiny?`최대 ${pl.rawPeak.toFixed(1)} \u2192 보정 ${pl.peak.toFixed(1)}`
+  :cp?`최대 ${pl.rawPeak.toFixed(1)} \u2192 보정 ${pl.peak.toFixed(1)}`
+  :`원본 최대 ${pl.rawPeak.toFixed(1)} \u2192 보정 후 ${pl.peak.toFixed(1)} ppm`,tx+tw,ty)}
 function judgeRow(){return"<table><tr><th>센서</th><th>보정 전 판정</th><th>보정 후 판정</th></tr>"+sensors.map(t=>{
  const f=j=>j.level?`<span class="pill r">누출 의심 · 단계 ${j.level}</span><br><span style="font-size:11px;color:#667085">${j.over.map(i=>GAS[i].n).join(", ")}</span>`:'<span class="pill g">정상</span>';
  return`<tr><td><b>${t.n}</b></td><td>${f(t.rawJ)}</td><td>${f(t.j)}</td></tr>`}).join("")+"</table>"}
@@ -569,7 +618,8 @@ function go(n){stopWalk();
  $("board").style.display=s.st==="board"?"block":"none";
  sensors.forEach(analyze);leakState();
  if(n===0)$("board").innerHTML=coverHTML;
- if(n===2)fillText();
+ $("sgraph").classList.toggle("on",n===2);
+ if(n===2){fillText();setTimeout(drawSensor,80)}
  if(n===3){const i=sensors.findIndex(x=>x.rawJ.level&&!x.j.level);$("sel3").value=i<0?0:i;drawCharts(true)}
  if(n===4){const i=sensors.findIndex(x=>x.j.level>0);$("sel4").value=i<0?0:i;stg=3;drawCharts(false)}
  if(n===5)drawJudge();
