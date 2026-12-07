@@ -24,9 +24,14 @@ small{color:#666}
 <label>풍속: <b id="wsv"></b><input id="ws" type="range" min="0" max="10" step="0.5" value="3"></label>
 <label><input type="checkbox" id="live" checked style="width:auto"> 실시간 바람 사용 (내 위치 기준)</label>
 <small id="wst">불러오는 중...</small>
+<canvas id="wg" width="296" height="150" style="margin-top:6px;border:1px solid #ddd;max-width:100%"></canvas>
 <button id="rand">임의 위치에 누출 발생</button>
 <small>또는 지도를 클릭하면 그 위치에서 누출이 발생해요.</small>
 <div id="msg"></div>
+<div id="nav" style="margin-top:10px;padding:10px;background:#e8f0ff;font-size:14px;display:none"></div>
+<button id="gps">내 현재 위치로 안내 시작 (GPS)</button>
+<small id="gpsst">버튼을 누르면 브라우저가 위치 권한을 물어봐요. 처음 한 번은 센서·대피소 가상 위치를 내 주변으로 옮겨요.</small>
+
 <label>Tmap 앱 키<input id="key" type="password" placeholder="앱 키 붙여넣기"></label>
 <button id="savekey">키 저장하고 지도 불러오기</button>
 <button id="rekey">저장한 키 지우기</button>
@@ -89,7 +94,7 @@ const clear=a=>{a.forEach(o=>o.setMap(null));a.length=0};
 function pin(p,color,text,perm,move){const m=new Tmapv2.Marker({position:LL(p),map,draggable:true,title:text,label:perm?`<span style="background:#fff;color:${color};font-weight:bold">${text}</span>`:text.split(":")[0]});
  m.addListener("dragend",()=>{const q=m.getPosition();move([q.lat(),q.lng()]);update()});shapes.push(m)}
 let seq=0,timer;
-function update(){seq++;clearTimeout(timer);clear(lines);clear(shapes);
+function update(){seq++;$('nav').style.display='none';clearTimeout(timer);clear(lines);clear(shapes);
  $("wdv").textContent=$("wd").value+"° (0=북, 90=동)";$("wsv").textContent=$("ws").value+" m/s";
  const ex=sensors.map(judge).filter(Boolean);
  ex.forEach(x=>{const a=area(x.level),arc=[x.s.p];for(let i=-10;i<=10;i++){const t=(a.toward+a.half*i/10)*Math.PI/180;arc.push(offset(x.s.p,a.dist*Math.cos(t),a.dist*Math.sin(t)))}
@@ -108,7 +113,7 @@ async function route(ex,head,mine){let best=null,err="";const goals=shelters.fil
     if(d!==null&&(!best||d<best.d||(d===best.d&&r.dist<best.dist)))best={...r,d,n:g.n}}catch(e){err=e.message}
    await sleep(1100)}}
  if(mine!==seq)return;
- if(best){lines.push(new Tmapv2.Polyline({path:best.pts.map(LL),strokeColor:"#0044DD",strokeWeight:6,map}));$("msg").textContent=`${head}\n\n추천: ${best.n}, 약 ${Math.round(best.dist)} m\n위험 구역 통과 ${Math.round(best.d)} m`}
+ if(best){lines.push(new Tmapv2.Polyline({path:best.pts.map(LL),strokeColor:"#0044DD",strokeWeight:6,map}));$("msg").textContent=`${head}\n\n추천: ${best.n}, 약 ${Math.round(best.dist)} m\n위험 구역 통과 ${Math.round(best.d)} m`;showNav(best)}
  else $("msg").textContent=head+"\n\n안전한 경로를 찾지 못했습니다. 실내 대피 후 구조를 요청하세요."+(err?"\n(경로 요청 오류: "+err+")":"")}
 sensors.forEach((s,i)=>$("sel").add(new Option(s.n,i)));
 const cur=()=>sensors[$("sel").value];
@@ -119,9 +124,21 @@ $("leak").onclick=()=>{cur().d=[...LEAK];fill();update()};
 $("calm").onclick=()=>{cur().d=[...NORMAL];fill();update()};
 $("wd").oninput=$("ws").oninput=update;
 
+function drawWind(h){const cv=$("wg");if(!cv||!h)return;const g=cv.getContext("2d"),W=cv.width,H=cv.height,L=30,R=30,T=18,B=22,n=h.time.length;
+ g.clearRect(0,0,W,H);g.font="10px sans-serif";g.fillStyle="#fff";g.fillRect(0,0,W,H);
+ const sp=h.wind_speed_10m,dr=h.wind_direction_10m,mx=Math.max(5,Math.ceil(Math.max(...sp.filter(Number.isFinite))));
+ const X=i=>L+(W-L-R)*i/Math.max(1,n-1),Ys=v=>T+(H-T-B)*(1-v/mx),Yd=v=>T+(H-T-B)*(1-v/360);
+ g.strokeStyle="#ddd";g.fillStyle="#555";g.textAlign="right";
+ for(let k=0;k<=4;k++){const y=T+(H-T-B)*k/4;g.beginPath();g.moveTo(L,y);g.lineTo(W-R,y);g.stroke();g.fillText((mx*(1-k/4)).toFixed(0),L-4,y+3)}
+ g.textAlign="left";for(const d of [0,90,180,270,360])g.fillText(d+"°",W-R+3,Yd(d)+3);
+ g.fillStyle="#d60";for(let i=0;i<n;i++)if(Number.isFinite(dr[i])){g.beginPath();g.arc(X(i),Yd(dr[i]),2,0,7);g.fill()}
+ g.strokeStyle="#04d";g.lineWidth=2;g.beginPath();let first=true;
+ sp.forEach((v,i)=>{if(!Number.isFinite(v))return;first?g.moveTo(X(i),Ys(v)):g.lineTo(X(i),Ys(v));first=false});g.stroke();g.lineWidth=1;
+ g.fillStyle="#04d";g.textAlign="left";g.fillText("풍속 m/s (파랑선)",L,11);g.fillStyle="#d60";g.textAlign="right";g.fillText("풍향 ° (주황점)",W-4,11);
+ g.fillStyle="#555";g.textAlign="left";g.fillText(h.time[0].slice(5,10)+" "+h.time[0].slice(11),L,H-6);g.textAlign="right";g.fillText(h.time[n-1].slice(11)+" 현재",W-R,H-6)}
 async function liveWind(){if(!$("live").checked)return;
- try{const r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${start[0]}&longitude=${start[1]}&current=wind_speed_10m,wind_direction_10m&wind_speed_unit=ms`,{signal:AbortSignal.timeout(8000)});
-  if(!r.ok)throw new Error(r.status);const c=(await r.json()).current;
+ try{const r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${start[0]}&longitude=${start[1]}&current=wind_speed_10m,wind_direction_10m&hourly=wind_speed_10m,wind_direction_10m&past_hours=24&forecast_hours=1&timezone=Asia%2FSeoul&wind_speed_unit=ms`,{signal:AbortSignal.timeout(8000)});
+  if(!r.ok)throw new Error(r.status);const j=await r.json(),c=j.current;drawWind(j.hourly);
   $("wd").value=Math.round(c.wind_direction_10m);$("ws").value=Math.min(10,Math.round(c.wind_speed_10m*2)/2);
   $("wst").textContent=`실시간 바람: ${Math.round(c.wind_direction_10m)}°, ${c.wind_speed_10m} m/s (${c.time} 기준, 5분마다 갱신)`;update()}
  catch(e){$("wst").textContent="실시간 바람을 못 불러왔어요 ("+e.message+"). 슬라이더 값을 사용합니다."}}
@@ -129,6 +146,34 @@ function setLeak(p){sensors[0].p=p;sensors[0].d=[...LEAK];if($("sel").value==="0
 $("live").onchange=()=>{$("wd").disabled=$("ws").disabled=$("live").checked;liveWind()};
 $("rand").onclick=()=>{const a=Math.random()*2*Math.PI,d=80+Math.random()*220;setLeak(offset(start,d*Math.cos(a),d*Math.sin(a)))};
 setInterval(liveWind,300000);
+const recenter=q=>{map.setCenter(LL(q))};
+// ===== 내비게이션 안내 =====
+const bearing=(a,b)=>{const[n,e]=meters(a,b);return(Math.atan2(e,n)*180/Math.PI+360)%360};
+const DIRN=["북","북동","동","남동","남","남서","서","북서"];
+function showNav(best){let p=best.pts.filter((q,i,a)=>i===0||Math.hypot(...meters(a[i-1],q))>=8);
+ if(p[p.length-1]!==best.pts[best.pts.length-1])p.push(best.pts[best.pts.length-1]);
+ if(p.length<2){return}
+ const steps=[];let cur=bearing(p[0],p[1]),acc=0;
+ for(let i=1;i<p.length;i++){const b=bearing(p[i-1],p[i]),len=Math.hypot(...meters(p[i-1],p[i])),diff=((b-cur+540)%360)-180;
+  if(Math.abs(diff)>=35&&acc>0){steps.push({dir:cur,len:acc,turn:diff});acc=0;cur=b}acc+=len}
+ steps.push({dir:cur,len:acc,turn:0});
+ const txt=(s,i)=>`${DIRN[Math.round(s.dir/45)%8]}쪽으로 ${Math.round(s.len)} m 직진`+(i<steps.length-1?` → ${steps[i].turn>0?"우회전":"좌회전"}`:` → ${best.n} 도착`);
+ const min=Math.max(1,Math.round(best.dist/67));
+ $("nav").style.display="block";
+ $("nav").innerHTML=`<b style="font-size:16px">지금: ${txt(steps[0],0)}</b><br>${best.n}까지 ${Math.round(best.dist)} m · 도보 약 ${min}분`+
+  (steps.length>1?"<ol style='padding-left:20px;margin:6px 0 0'>"+steps.map((s,i)=>`<li>${txt(s,i)}</li>`).join("")+"</ol>":"")}
+let watchId=null,firstFix=true,lastPos=null,lastT=0;
+function onFix(pos){const q=[pos.coords.latitude,pos.coords.longitude];
+ $("gpsst").textContent=`내 위치: ${q[0].toFixed(5)}, ${q[1].toFixed(5)} (오차 약 ${Math.round(pos.coords.accuracy)} m)`;
+ if(firstFix){firstFix=false;const dn=q[0]-start[0],de=q[1]-start[1];
+  sensors.forEach(s=>s.p=[s.p[0]+dn,s.p[1]+de]);shelters.forEach(s=>s.p=[s.p[0]+dn,s.p[1]+de]);start=q;recenter(q);lastPos=q;lastT=Date.now();update();liveWind();return}
+ if(Date.now()-lastT<8000||Math.hypot(...meters(lastPos,q))<10)return;
+ start=q;lastPos=q;lastT=Date.now();update()}
+$("gps").onclick=()=>{if(!navigator.geolocation){$("gpsst").textContent="이 브라우저는 위치 기능을 지원하지 않아요.";return}
+ if(watchId!==null)navigator.geolocation.clearWatch(watchId);firstFix=true;
+ $("gpsst").textContent="위치를 확인하는 중...";
+ watchId=navigator.geolocation.watchPosition(onFix,e=>{$("gpsst").textContent="위치를 못 가져왔어요 ("+e.message+"). 주소창의 위치 권한을 허용했는지, 크롬에서 열었는지 확인하세요. 파일로 열어서 안 되면 localhost 방식으로 열어 보세요."},{enableHighAccuracy:true,maximumAge:5000,timeout:20000})};
+
 map.addListener("click",e=>setLeak([e.latLng.lat(),e.latLng.lng()]));
 $("wd").disabled=$("ws").disabled=true;
 fill();update();liveWind();
